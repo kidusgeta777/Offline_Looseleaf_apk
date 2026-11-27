@@ -62,6 +62,7 @@ function parseFile(text) {
     if (!idea || typeof idea !== 'object' || typeof idea.text !== 'string') return;
     if (!idea.id) idea.id = fallbackId;
     if (typeof idea.ts !== 'number') idea.ts = Date.now();
+    if (!idea.cat || typeof idea.cat !== 'string') idea.cat = 'General';
     out.push(idea);
   };
   if (Array.isArray(data)) data.forEach((idea, n) => take(idea, 'imp' + n));
@@ -110,7 +111,7 @@ function Card({ idea, onDelete, onSaveEdit }) {
       ) : (
         <>
           <Text selectable style={s.cardText}>{idea.text}</Text>
-          <Text style={s.cardTime}>{formatTime(idea.ts)}</Text>
+          <Text style={s.cardTime}>{(idea.cat || 'General') + ' · ' + formatTime(idea.ts)}</Text>
           <View style={[s.row, { marginTop: 10 }]}>
             <Pressable onPress={() => { setDraft(idea.text); setEditing(true); }} hitSlop={8}>
               <Text style={s.link}>Edit</Text>

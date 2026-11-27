@@ -26,6 +26,8 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.FrameLayout
 import android.widget.Toast
 
@@ -57,6 +59,8 @@ class OverlayService : Service() {
   private var panelLp: WindowManager.LayoutParams? = null
   private var input: EditText? = null
   private var sendBtn: FrameLayout? = null
+  private var menuBox: LinearLayout? = null
+  private var catBtn: FrameLayout? = null
 
   private var open = false
   private var draft = ""
@@ -233,24 +237,26 @@ class OverlayService : Service() {
     wm.updateViewLayout(bub, blp)
 
     val root = PanelLayout(this) { closePanel() }
+    root.orientation = LinearLayout.VERTICAL
     root.minimumHeight = px(44)
     root.background = roundBg(panelFill, px(22), outline)
+    val row = FrameLayout(this)
 
     val et = EditText(this)
     et.background = null
     et.setTextColor(Color.WHITE)
     et.setHintTextColor(Color.argb(180, 255, 255, 255))
-    et.hint = "Write your idea…"
+    et.hint = "Idea → " + LoosePrefs.currentCat(this)
     et.textSize = 16f
     et.minHeight = px(44)
     et.maxLines = 8
     et.gravity = Gravity.CENTER_VERTICAL
-    et.setPadding(px(18), px(8), px(52), px(8))
+    et.setPadding(px(44), px(8), px(52), px(8))
     et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     et.setText(draft)
     et.setSelection(et.text.length)
-    root.addView(et, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+    row.addView(et, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
     val sendView = FrameLayout(this)
     sendView.background = roundBg(Color.argb(70, 255, 255, 255), 0, Color.argb(110, 255, 255, 255), oval = true)
@@ -258,7 +264,23 @@ class OverlayService : Service() {
     val slp = FrameLayout.LayoutParams(px(32), px(32), Gravity.BOTTOM or Gravity.END)
     slp.setMargins(0, 0, px(6), px(6))
     sendView.setOnClickListener { send() }
-    root.addView(sendView, slp)
+    row.addView(sendView, slp)
+
+    val catView = FrameLayout(this)
+    catView.background = roundBg(Color.argb(70, 255, 255, 255), 0, Color.argb(110, 255, 255, 255), oval = true)
+    catView.addView(IconView(this, IconView.TAG), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
+    val clp = FrameLayout.LayoutParams(px(32), px(32), Gravity.BOTTOM or Gravity.START)
+    clp.setMargins(px(6), 0, 0, px(6))
+    catView.setOnClickListener { toggleMenu() }
+    row.addView(catView, clp)
+    catBtn = catView
+
+    root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    val mb = LinearLayout(this)
+    mb.orientation = LinearLayout.VERTICAL
+    mb.visibility = View.GONE
+    root.addView(mb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    menuBox = mb
 
     val lp = WindowManager.LayoutParams(
       px(200), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
@@ -320,6 +342,8 @@ class OverlayService : Service() {
     panelLp = null
     input = null
     sendBtn = null
+    menuBox = null
+    catBtn = null
     open = false
     bubbleIcon?.animate()?.rotation(0f)?.setDuration(180)?.start()
     val blp = bubbleLp
@@ -332,16 +356,88 @@ class OverlayService : Service() {
     restoreY = -1
   }
 
+  // ----------------------------------------------------------------- categories --
+  private fun toggleMenu() {
+    val mb = menuBox ?: return
+    if (mb.visibility == View.VISIBLE) { mb.visibility = View.GONE; return }
+    buildMenu()
+    mb.visibility = View.VISIBLE
+  }
+
+  private fun rebuildKeepOpen() {
+    buildMenu()
+    input?.hint = "Idea → " + LoosePrefs.currentCat(this)
+  }
+
+  private fun buildMenu() {
+    val mb = menuBox ?: return
+    mb.removeAllViews()
+    val white = Color.WHITE
+    val soft = Color.argb(170, 255, 255, 255)
+    val line = View(this)
+    line.setBackgroundColor(Color.argb(60, 255, 255, 255))
+    mb.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(1)))
+    val cur = LoosePrefs.currentCat(this)
+    for (name in LoosePrefs.categories(this)) {
+      val r = FrameLayout(this)
+      val t = TextView(this)
+      t.text = (if (name == cur) "✓  " else "     ") + name
+      t.setTextColor(if (name == cur) white else soft)
+      t.textSize = 15f
+      t.setPadding(px(16), px(11), px(44), px(11))
+      t.setOnClickListener { LoosePrefs.setCurrentCat(this, name); rebuildKeepOpen(); menuBox?.visibility = View.GONE }
+      r.addView(t, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+      if (LoosePrefs.categories(this).size > 1) {
+        val x = TextView(this)
+        x.text = "✕"
+        x.setTextColor(soft)
+        x.textSize = 14f
+        x.setPadding(px(12), px(11), px(16), px(11))
+        x.setOnClickListener { LoosePrefs.deleteCategory(this, name); rebuildKeepOpen() }
+        r.addView(x, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
+      }
+      mb.addView(r, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+    // + New category
+    val holder = FrameLayout(this)
+    val add = TextView(this)
+    add.text = "＋  New category"
+    add.setTextColor(white)
+    add.textSize = 15f
+    add.setPadding(px(16), px(11), px(16), px(13))
+    holder.addView(add, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+    add.setOnClickListener {
+      holder.removeAllViews()
+      val ne = EditText(this)
+      ne.background = null
+      ne.setTextColor(white)
+      ne.setHintTextColor(soft)
+      ne.hint = "Name, then Enter"
+      ne.textSize = 15f
+      ne.setSingleLine(true)
+      ne.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+      ne.setPadding(px(16), px(11), px(16), px(13))
+      ne.setOnEditorActionListener { _, _, _ ->
+        val n = ne.text.toString().trim()
+        if (n.isNotEmpty()) { LoosePrefs.addCategory(this, n); rebuildKeepOpen(); menuBox?.visibility = View.GONE }
+        true
+      }
+      holder.addView(ne, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+      ne.requestFocus()
+    }
+    mb.addView(holder, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+  }
+
   // --------------------------------------------------------------------- send --
   private fun send() {
     val et = input ?: return
     val text = et.text.toString().trim()
     if (text.isEmpty()) return
     try {
-      LoosePrefs.addIdea(this, text)
+      LoosePrefs.addIdea(this, text, LoosePrefs.currentCat(this))
       draft = ""
       et.setText("")
-      toast("Saved")
+      toast("Saved in " + LoosePrefs.currentCat(this))
     } catch (e: Exception) {
       toast("Not saved: " + (e.message ?: "error"))
     }
@@ -353,7 +449,7 @@ class OverlayService : Service() {
 
   // ------------------------------------------------------------------- views --
   /** Closes the field when Back is pressed. */
-  private class PanelLayout(context: Context, private val onBack: () -> Unit) : FrameLayout(context) {
+  private class PanelLayout(context: Context, private val onBack: () -> Unit) : LinearLayout(context) {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
       if (event.keyCode == KeyEvent.KEYCODE_BACK) {
         if (event.action == KeyEvent.ACTION_UP) onBack()
@@ -368,6 +464,7 @@ class OverlayService : Service() {
     companion object {
       const val PLUS = 0
       const val SEND = 1
+      const val TAG = 2
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -383,6 +480,12 @@ class OverlayService : Service() {
       if (kind == PLUS) {
         canvas.drawLine(12 * s, 5 * s, 12 * s, 19 * s, paint)
         canvas.drawLine(5 * s, 12 * s, 19 * s, 12 * s, paint)
+      } else if (kind == TAG) {
+        val p = Path()
+        p.moveTo(3 * s, 4 * s); p.lineTo(12 * s, 4 * s); p.lineTo(21 * s, 13 * s)
+        p.lineTo(13 * s, 21 * s); p.lineTo(3 * s, 11 * s); p.close()
+        canvas.drawPath(p, paint)
+        canvas.drawCircle(8 * s, 9 * s, 1.3f * s, paint)
       } else {
         val p = Path()
         p.moveTo(21 * s, 3 * s)
