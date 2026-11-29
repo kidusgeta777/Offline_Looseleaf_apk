@@ -17,8 +17,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -43,6 +46,11 @@ class OverlayService : Service() {
     private const val CHANNEL = "loose_overlay"
     private const val NOTIF_ID = 4107
 
+    // ---- auto-collapse settings (change these to taste) ----
+    private const val COLLAPSE_AFTER_SEND = true      // close the box right after saving
+    private const val COLLAPSE_ON_OUTSIDE_TAP = true  // close when you tap anywhere outside the box
+    private const val COLLAPSE_AFTER_IDLE_MS = 15000L // close after this long with no typing/touching (0 = never)
+
     @Volatile
     var running = false
   }
@@ -65,6 +73,23 @@ class OverlayService : Service() {
   private var open = false
   private var draft = ""
   private var restoreY = -1
+  private var bubbleDownAt = 0L
+
+  private val idleClose = Runnable { closePanel() }
+
+  /** Restart the idle countdown; called on typing, touching the box and opening it. */
+  private fun bumpIdle() {
+    main.removeCallbacks(idleClose)
+    if (open && COLLAPSE_AFTER_IDLE_MS > 0) main.postDelayed(idleClose, COLLAPSE_AFTER_IDLE_MS)
+  }
+
+  /** A touch landed outside the box. Ignore it if it was the circle itself (that toggles on its own). */
+  private fun onOutsideTouch() {
+    if (!COLLAPSE_ON_OUTSIDE_TAP) return
+    main.postDelayed({
+      if (open && SystemClock.uptimeMillis() - bubbleDownAt > 400) closePanel()
+    }, 60)
+  }
 
   private fun px(v: Int): Int = (v * dp + 0.5f).toInt()
 
@@ -178,6 +203,7 @@ class OverlayService : Service() {
         when (e.action) {
           MotionEvent.ACTION_DOWN -> {
             sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false
+            bubbleDownAt = SystemClock.uptimeMillis()
             return true
           }
           MotionEvent.ACTION_MOVE -> {
@@ -236,7 +262,7 @@ class OverlayService : Service() {
     clampInto(blp)
     wm.updateViewLayout(bub, blp)
 
-    val root = PanelLayout(this) { closePanel() }
+    val root = PanelLayout(this, { closePanel() }, { onOutsideTouch() }, { bumpIdle() })
     root.orientation = LinearLayout.VERTICAL
     root.minimumHeight = px(44)
     root.background = roundBg(panelFill, px(22), outline)
@@ -256,6 +282,11 @@ class OverlayService : Service() {
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     et.setText(draft)
     et.setSelection(et.text.length)
+    et.addTextChangedListener(object : TextWatcher {
+      override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+      override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { bumpIdle() }
+      override fun afterTextChanged(s: Editable?) {}
+    })
     row.addView(et, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
     val sendView = FrameLayout(this)
@@ -271,7 +302,7 @@ class OverlayService : Service() {
     catView.addView(IconView(this, IconView.TAG), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
     val clp = FrameLayout.LayoutParams(px(32), px(32), Gravity.BOTTOM or Gravity.START)
     clp.setMargins(px(6), 0, 0, px(6))
-    catView.setOnClickListener { toggleMenu() }
+    catView.setOnClickListener { toggleMenu(); bumpIdle() }
     row.addView(catView, clp)
     catBtn = catView
 
@@ -284,7 +315,7 @@ class OverlayService : Service() {
 
     val lp = WindowManager.LayoutParams(
       px(200), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
       PixelFormat.TRANSLUCENT
     )
     lp.gravity = Gravity.TOP or Gravity.START
@@ -299,6 +330,7 @@ class OverlayService : Service() {
     wm.addView(root, lp)
     bubbleIcon?.animate()?.rotation(45f)?.setDuration(180)?.start()
 
+    bumpIdle()
     et.requestFocus()
     main.postDelayed({
       val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -332,6 +364,7 @@ class OverlayService : Service() {
 
   private fun closePanel() {
     val p = panel ?: return
+    main.removeCallbacks(idleClose)
     draft = input?.text?.toString() ?: ""
     runCatching {
       val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -438,6 +471,7 @@ class OverlayService : Service() {
       draft = ""
       et.setText("")
       toast("Saved in " + LoosePrefs.currentCat(this))
+      if (COLLAPSE_AFTER_SEND) closePanel() else bumpIdle()
     } catch (e: Exception) {
       toast("Not saved: " + (e.message ?: "error"))
     }
@@ -448,8 +482,18 @@ class OverlayService : Service() {
   }
 
   // ------------------------------------------------------------------- views --
-  /** Closes the field when Back is pressed. */
-  private class PanelLayout(context: Context, private val onBack: () -> Unit) : LinearLayout(context) {
+  /** Closes the field when Back is pressed, and reports outside taps and activity for auto-collapse. */
+  private class PanelLayout(
+    context: Context,
+    private val onBack: () -> Unit,
+    private val onOutside: () -> Unit,
+    private val onActivity: () -> Unit
+  ) : LinearLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+      if (ev.action == MotionEvent.ACTION_OUTSIDE) onOutside() else onActivity()
+      return super.dispatchTouchEvent(ev)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
       if (event.keyCode == KeyEvent.KEYCODE_BACK) {
         if (event.action == KeyEvent.ACTION_UP) onBack()
