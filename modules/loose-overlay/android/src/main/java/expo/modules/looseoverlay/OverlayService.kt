@@ -22,7 +22,10 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.ActionMode
 import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -75,7 +78,10 @@ class OverlayService : Service() {
   private var restoreY = -1
   private var bubbleDownAt = 0L
 
-  private val idleClose = Runnable { closePanel() }
+  /** True while the Cut/Copy/Paste/Select all menu (or its handles) is showing. */
+  private var editMenuActive = false
+
+  private val idleClose = Runnable { if (editMenuActive) bumpIdle() else closePanel() }
 
   /** Restart the idle countdown; called on typing, touching the box and opening it. */
   private fun bumpIdle() {
@@ -87,6 +93,7 @@ class OverlayService : Service() {
   private fun onOutsideTouch() {
     if (!COLLAPSE_ON_OUTSIDE_TAP) return
     main.postDelayed({
+      if (editMenuActive || input?.hasSelection() == true) return@postDelayed
       if (open && SystemClock.uptimeMillis() - bubbleDownAt > 400) closePanel()
     }, 60)
   }
@@ -282,6 +289,17 @@ class OverlayService : Service() {
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     et.setText(draft)
     et.setSelection(et.text.length)
+    // Default Cut / Copy / Paste / Select all menu. The menu floats outside this window,
+    // so remember when it is open to stop the outside-tap and idle auto-collapse.
+    val menuCb = object : ActionMode.Callback {
+      override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean { editMenuActive = true; return true }
+      override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
+      override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+      override fun onDestroyActionMode(mode: ActionMode?) { editMenuActive = false; bumpIdle() }
+    }
+    et.customSelectionActionModeCallback = menuCb
+    if (android.os.Build.VERSION.SDK_INT >= 23) et.customInsertionActionModeCallback = menuCb
+    et.isLongClickable = true
     et.addTextChangedListener(object : TextWatcher {
       override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
       override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { bumpIdle() }
@@ -363,6 +381,7 @@ class OverlayService : Service() {
   }
 
   private fun closePanel() {
+    editMenuActive = false
     val p = panel ?: return
     main.removeCallbacks(idleClose)
     draft = input?.text?.toString() ?: ""
