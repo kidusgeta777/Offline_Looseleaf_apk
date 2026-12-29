@@ -28,9 +28,10 @@ const web = {
   isEnabled: () => get('enabled', '0') === '1',
   isRunning: () => get('enabled', '0') === '1',
   getIdeas: () => webIdeas(),
-  addIdea: (text) => {
+  getCategories: () => Array.from(new Set(['General', ...webIdeas().map((i) => i.cat || 'General')])),
+  addIdea: (text, cat = '') => {
     const now = Date.now();
-    set('ideas', JSON.stringify([{ id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, ts: now }, ...webIdeas()]));
+    set('ideas', JSON.stringify([{ id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, ts: now, cat: cat || 'General' }, ...webIdeas()]));
   },
   setIdeas: (arr) => set('ideas', JSON.stringify(arr)),
   deleteIdea: (id) => set('ideas', JSON.stringify(webIdeas().filter((i) => i.id !== id))),
@@ -49,7 +50,10 @@ const android = {
   isRunning: () => safe(() => Native.isRunning(), false),
   /** Ideas saved on the phone, newest first: [{ id, text, ts }] */
   getIdeas: () => safe(() => { const a = JSON.parse(Native.getIdeas()); return Array.isArray(a) ? a : []; }, []),
-  addIdea: (text) => safe(() => Native.addIdea(text), undefined),
+  /** Category names, in the order they were created. */
+  getCategories: () => safe(() => Array.from(Native.getCategories()), []),
+  /** An empty cat means the first category. */
+  addIdea: (text, cat = '') => safe(() => Native.addIdea(text, cat), undefined),
   /** Replaces the whole list with an array of { id, text, ts, image? } */
   setIdeas: (arr) => safe(() => Native.setIdeas(JSON.stringify(arr)), undefined),
   deleteIdea: (id) => safe(() => Native.deleteIdea(id), undefined),
