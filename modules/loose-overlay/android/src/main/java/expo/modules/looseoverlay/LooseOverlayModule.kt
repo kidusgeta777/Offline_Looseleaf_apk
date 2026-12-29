@@ -54,8 +54,12 @@ class LooseOverlayModule : Module() {
       LoosePrefs.ideasJson(ctx)
     }
 
-    Function("addIdea") { text: String ->
-      LoosePrefs.addIdea(ctx, text)
+    Function("addIdea") { text: String, cat: String ->
+      LoosePrefs.addIdea(ctx, text, cat)
+    }
+
+    Function("getCategories") {
+      LoosePrefs.categories(ctx)
     }
 
     Function("setIdeas") { json: String ->
