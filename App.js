@@ -82,6 +82,24 @@ async function readFile(uri) {
   return FileSystem.readAsStringAsync(uri);
 }
 
+// ---------------------------------------------------------------- category filter --
+function FilterIcon({ color }) {   // three shrinking bars, so no icon library is needed
+  return (
+    <View style={s.filterIcon}>
+      {[16, 11, 6].map((w) => <View key={w} style={{ width: w, height: 2, borderRadius: 1, backgroundColor: color }} />)}
+    </View>
+  );
+}
+
+function FilterOption({ label, count, selected, onPress }) {
+  return (
+    <Pressable onPress={onPress} style={[s.option, selected && s.optionOn]} accessibilityRole="button" accessibilityState={{ selected }}>
+      <Text style={[s.optionText, selected && s.optionTextOn]} numberOfLines={1}>{(selected ? '✓  ' : '') + label}</Text>
+      <Text style={s.optionCount}>{count}</Text>
+    </Pressable>
+  );
+}
+
 // ---------------------------------------------------------------- one card --
 function Card({ idea, onDelete, onSaveEdit }) {
   const [editing, setEditing] = useState(false);
@@ -129,6 +147,9 @@ function Card({ idea, onDelete, onSaveEdit }) {
 // ---------------------------------------------------------------- main screen --
 function Main() {
   const [ideas, setIdeas] = useState([]);
+  const [cats, setCats] = useState([]);
+  const [filter, setFilter] = useState(null);          // null = all ideas
+  const [filterOpen, setFilterOpen] = useState(false);
   const [on, setOn] = useState(false);
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
@@ -143,7 +164,10 @@ function Main() {
     clearTimeout(statusTimer.current);
     if (ms) statusTimer.current = setTimeout(() => setStatus(''), ms);
   };
-  const reload = () => setIdeas(LooseOverlay.getIdeas());
+  const reload = useCallback(() => {
+    setIdeas(LooseOverlay.getIdeas());
+    setCats(LooseOverlay.getCategories());
+  }, []);
 
   // ---- floating circle ----
   const askNotifications = async () => {
@@ -179,7 +203,7 @@ function Main() {
   // Sync with the native side whenever the app comes back to the front
   // (ideas typed into the circle show up here).
   const refresh = useCallback(() => {
-    setIdeas(LooseOverlay.getIdeas());
+    reload();
     if (wantOn.current && LooseOverlay.canDrawOverlays()) {
       wantOn.current = false;
       turnOn();
@@ -188,7 +212,7 @@ function Main() {
     const enabled = LooseOverlay.isEnabled();
     if (enabled && LooseOverlay.canDrawOverlays() && !LooseOverlay.isRunning()) LooseOverlay.start();
     setOn(enabled && LooseOverlay.canDrawOverlays());
-  }, [turnOn]);
+  }, [turnOn, reload]);
 
   useEffect(() => {
     refresh();
@@ -197,10 +221,16 @@ function Main() {
   }, [refresh]);
 
   // ---- ideas ----
+  // A category deleted from the circle falls back to "All ideas".
+  const activeCat = cats.includes(filter) ? filter : null;
+  const inCat = (name) => ideas.filter((i) => (i.cat || 'General') === name);
+  const shown = activeCat ? inCat(activeCat) : ideas;
+  const pickFilter = (name) => { setFilter(name); setFilterOpen(false); };
+
   const addIdea = () => {
     const t = text.trim();
     if (!t) return;
-    LooseOverlay.addIdea(t);
+    LooseOverlay.addIdea(t, activeCat || '');   // stays visible under the current filter
     setText('');
     reload();
   };
@@ -228,7 +258,8 @@ function Main() {
     clearTimeout(armTimer.current);
     setNewArmed(false);
     LooseOverlay.clearIdeas();
-    setIdeas([]);
+    reload();
+    pickFilter(null);
     setFileName('');
     showStatus('New board ✓');
   };
@@ -247,6 +278,7 @@ function Main() {
       parsed.forEach((i) => byId.set(i.id, i));
       LooseOverlay.setIdeas(Array.from(byId.values()).sort((a, b) => b.ts - a.ts));
       reload();
+      pickFilter(null);
       setFileName(asset.name || 'file');
       showStatus('Opened ✓ ' + parsed.length + ' idea' + (parsed.length === 1 ? '' : 's') + ' restored', 6000);
     } catch (e) {
@@ -339,22 +371,48 @@ function Main() {
             multiline
           />
           <View style={s.composerRow}>
-            <Text style={s.hint}>saved on this phone</Text>
+            <Text style={s.hint}>{activeCat ? 'saves to ' + activeCat : 'saved on this phone'}</Text>
             <Pressable onPress={addIdea} disabled={!text.trim()} style={[s.saveBtn, !text.trim() && { opacity: 0.4 }]}>
               <Text style={s.saveBtnText}>Save</Text>
             </Pressable>
           </View>
         </View>
 
-        <Text style={s.count}>
-          {ideas.length ? ideas.length + ' idea' + (ideas.length === 1 ? '' : 's') + ' on the board' : ''}
-        </Text>
+        <View style={s.countRow}>
+          <Text style={s.count} numberOfLines={1}>
+            {ideas.length
+              ? shown.length + ' idea' + (shown.length === 1 ? '' : 's') + (activeCat ? ' in ' + activeCat : ' on the board')
+              : ''}
+          </Text>
+          <Pressable
+            onPress={() => { if (!filterOpen) reload(); setFilterOpen(!filterOpen); }}
+            style={[s.filterBtn, (filterOpen || activeCat) && s.toolBtnArmed]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Filter by category"
+          >
+            <FilterIcon color={activeCat ? C.tealDark : C.ink} />
+          </Pressable>
+        </View>
 
-        {ideas.length === 0 ? (
-          <Text style={s.empty}>Nothing here yet. Type an idea above and press save, or turn on the circle and write from any app. It'll land right here.</Text>
+        {filterOpen ? (
+          <View style={s.filterMenu}>
+            <FilterOption label="All ideas" count={ideas.length} selected={!activeCat} onPress={() => pickFilter(null)} />
+            {cats.map((name) => (
+              <FilterOption key={name} label={name} count={inCat(name).length} selected={activeCat === name} onPress={() => pickFilter(name)} />
+            ))}
+          </View>
+        ) : null}
+
+        {shown.length === 0 ? (
+          <Text style={s.empty}>
+            {activeCat
+              ? 'No ideas in ' + activeCat + ' yet. Type one above and press save, and it will go here.'
+              : "Nothing here yet. Type an idea above and press save, or turn on the circle and write from any app. It'll land right here."}
+          </Text>
         ) : (
           <View style={s.board}>
-            {ideas.map((i) => <Card key={i.id} idea={i} onDelete={deleteIdea} onSaveEdit={saveEdit} />)}
+            {shown.map((i) => <Card key={i.id} idea={i} onDelete={deleteIdea} onSaveEdit={saveEdit} />)}
           </View>
         )}
       </ScrollView>
@@ -400,7 +458,16 @@ const s = StyleSheet.create({
   saveBtn: { backgroundColor: C.teal, borderRadius: 3, paddingVertical: 9, paddingHorizontal: 20 },
   saveBtnText: { color: C.card, fontWeight: '600', fontSize: 14 },
 
-  count: { fontFamily: MONO, fontSize: 12, color: C.soft, marginBottom: 16 },
+  countRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  count: { flex: 1, fontFamily: MONO, fontSize: 12, color: C.soft, paddingRight: 12 },
+  filterBtn: { borderColor: C.line, borderWidth: 1, borderRadius: 3, paddingVertical: 10, paddingHorizontal: 12 },
+  filterIcon: { width: 16, height: 12, alignItems: 'center', justifyContent: 'space-between' },
+  filterMenu: { backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 4, marginBottom: 20, ...shadow },
+  option: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 14 },
+  optionOn: { backgroundColor: 'rgba(31,111,107,0.08)' },
+  optionText: { flex: 1, color: C.ink, fontSize: 15, paddingRight: 12 },
+  optionTextOn: { color: C.tealDark, fontWeight: '600' },
+  optionCount: { fontFamily: MONO, fontSize: 12, color: C.soft },
   empty: { color: C.soft, fontStyle: 'italic', fontSize: 14, lineHeight: 20 },
   board: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   card: {
